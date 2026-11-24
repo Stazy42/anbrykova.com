@@ -1,15 +1,9 @@
-# Portfolio prototype
+# Anastasiia Brykova — portfolio
 
-Static website prototype assembled from the supplied Figma screens.
+Static portfolio page based on the selected Figma frame. The page uses text, CSS shapes, and flat color fields; it does not load project images.
 
-## Run locally
+## Preview locally
 
-From this folder, run:
+Run the command python3 -m http.server 4173 from this folder, then open http://localhost:4173.
 
-```sh
-python3 -m http.server 4173
-```
-
-Then open <http://localhost:4173>.
-
-The prototype uses local Figma exports and the Aspekta variable font stored in `assets/`. No build step or package installation is required.
+GSAP and ScrollTrigger are loaded from jsDelivr for the stacked card motion. If they are unavailable, the card stack remains sticky and the expanded project screen still works with the browser animation API.

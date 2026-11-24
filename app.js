@@ -1,141 +1,377 @@
 (() => {
-  const homePage = document.querySelector('.page-home');
-  const casePage = document.querySelector('.page-case');
-  const spamCard = document.querySelector('[data-project="spam"]');
-  const returnControls = document.querySelectorAll('[data-return]');
-  let homeScrollY = 0;
-  let transitioning = false;
+  const pageContent = document.querySelector("#page-content");
+  const siteHeader = document.querySelector("#site-header");
+  const projectScreen = document.querySelector("[data-project-screen]");
+  const closeProjectButton = document.querySelector("[data-project-close]");
+  const menuToggle = document.querySelector("[data-menu-toggle]");
+  const primaryNavigation = document.querySelector("#primary-navigation");
+  const projectCards = [...document.querySelectorAll("[data-project-trigger]")];
+  const copyButton = document.querySelector("[data-copy-email]");
+  const copyStatus = document.querySelector("[data-copy-status]");
+  const timeLabel = document.querySelector("#tbilisi-time");
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-  async function restoreSplitAssets() {
-    const images = [...document.querySelectorAll('img[data-part-prefix]')];
-    await Promise.all(images.map(async image => {
-      const prefix = image.dataset.partPrefix;
-      const count = Number(image.dataset.partCount);
-      const parts = await Promise.all(Array.from({ length: count }, (_, index) =>
-        fetch(`${prefix}${String(index).padStart(2, '0')}`).then(response => {
-          if (!response.ok) throw new Error(`Asset part unavailable: ${response.url}`);
-          return response.blob();
-        })
-      ));
-      image.src = URL.createObjectURL(new Blob(parts, { type: 'image/png' }));
-    }));
+  let activeCard = null;
+  let transitionLayer = null;
+  let projectIsOpen = false;
+  let transitionInProgress = false;
+  let closeAfterOpen = false;
+  let pendingHistoryCard = null;
+  let previousBodyOverflow = "";
+
+  function updateTbilisiTime() {
+    if (!timeLabel) return;
+    timeLabel.textContent = new Intl.DateTimeFormat("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+      timeZone: "Asia/Tbilisi"
+    }).format(new Date());
   }
-
-  function activatePage(nextPage) {
-    homePage.hidden = nextPage !== 'home';
-    casePage.hidden = nextPage !== 'case';
-    document.body.classList.toggle('is-case', nextPage === 'case');
-    history.replaceState(null, '', nextPage === 'case' ? '#case-summary' : '#home');
-    window.scrollTo({ top: nextPage === 'case' ? 0 : homeScrollY, behavior: 'instant' });
-    requestAnimationFrame(bindVisibleAnchors);
-  }
-
-  function transitionTo(nextPage) {
-    if (transitioning) return;
-    transitioning = true;
-    if (nextPage === 'case') homeScrollY = window.scrollY;
-
-    const swap = () => activatePage(nextPage);
-    if (document.startViewTransition) {
-      const transition = document.startViewTransition(swap);
-      transition.finished.finally(() => { transitioning = false; });
-    } else {
-      document.documentElement.classList.add('is-transitioning');
-      swap();
-      window.setTimeout(() => {
-        document.documentElement.classList.remove('is-transitioning');
-        transitioning = false;
-      }, 420);
-    }
-  }
-
-  function bindVisibleAnchors() {
-    const links = [...document.querySelectorAll('.case-nav a[href^="#"]')];
-    const targets = links.map(link => document.querySelector(link.getAttribute('href'))).filter(Boolean);
-    if (!('IntersectionObserver' in window)) return;
-    const observer = new IntersectionObserver(entries => {
-      const visible = entries.filter(entry => entry.isIntersecting).sort((a,b) => b.intersectionRatio - a.intersectionRatio)[0];
-      if (!visible) return;
-      links.forEach(link => link.classList.toggle('is-active', link.getAttribute('href') === `#${visible.target.id}`));
-    }, { rootMargin: '-22% 0px -62% 0px', threshold: [0, .1, .35] });
-    targets.forEach(target => observer.observe(target));
-  }
-
-  spamCard.addEventListener('click', () => transitionTo('case'));
-  spamCard.addEventListener('keydown', event => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      transitionTo('case');
-    }
-  });
-  returnControls.forEach(control => control.addEventListener('click', event => {
-    event.preventDefault();
-    transitionTo('home');
-  }));
-
-  document.querySelectorAll('a[href^="#"]').forEach(link => {
-    link.addEventListener('click', event => {
-      const id = link.getAttribute('href').slice(1);
-      if (id === 'home' && !casePage.hidden) {
-        event.preventDefault();
-        transitionTo('home');
-        return;
-      }
-      if (id === 'home' && !homePage.hidden) return;
-      const target = document.getElementById(id);
-      if (!target || target.closest('.page[hidden]')) return;
-      event.preventDefault();
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      history.replaceState(null, '', `#${id}`);
-    });
-  });
-
-  const menu = document.querySelector('#mobile-menu');
-  const menuToggle = document.querySelector('.menu-toggle');
-  const menuClose = document.querySelector('.menu-close');
 
   function setMenuOpen(isOpen) {
-    menu.hidden = !isOpen;
-    menuToggle.setAttribute('aria-expanded', String(isOpen));
-    menuToggle.setAttribute('aria-label', isOpen ? 'Menu is open' : 'Open menu');
-    document.body.classList.toggle('menu-open', isOpen);
-    if (isOpen) menuClose.focus();
-    else menuToggle.focus();
+    siteHeader.classList.toggle("is-menu-open", isOpen);
+    menuToggle.setAttribute("aria-expanded", String(isOpen));
+    menuToggle.setAttribute("aria-label", isOpen ? "Close navigation menu" : "Open navigation menu");
+    menuToggle.textContent = isOpen ? "Close" : "Menu";
   }
 
-  menuToggle.addEventListener('click', () => setMenuOpen(menu.hidden));
-  menuClose.addEventListener('click', () => setMenuOpen(false));
-  menu.querySelectorAll('a[href^="#"]').forEach(link => {
-    link.addEventListener('click', () => setMenuOpen(false));
-  });
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !menu.hidden) setMenuOpen(false);
-  });
+  function createTransitionLayer(card) {
+    const bounds = card.getBoundingClientRect();
+    const layer = document.createElement("div");
+    layer.className = "project-card project-card--transition " + card.classList[1];
+    layer.innerHTML = card.innerHTML;
+    layer.setAttribute("aria-hidden", "true");
+    layer.style.width = bounds.width + "px";
+    layer.style.height = bounds.height + "px";
+    layer.style.borderRadius = window.getComputedStyle(card).borderRadius;
+    layer.style.top = "0";
+    layer.style.left = "0";
+    projectScreen.append(layer);
 
-  const copyButton = document.querySelector('.email-copy-button');
-  const copyStatus = copyButton.querySelector('[data-copy-status]');
-  let copyResetTimer;
-
-  function setCopyState(state) {
-    copyButton.dataset.state = state;
-    const label = state === 'copied' ? 'Email copied' : state === 'failed' ? "Couldn't copy email" : 'Copy email address';
-    copyButton.setAttribute('aria-label', label);
-    copyStatus.textContent = label;
-    if (state !== 'idle') {
-      window.clearTimeout(copyResetTimer);
-      copyResetTimer = window.setTimeout(() => setCopyState('idle'), 3000);
-    }
+    return {
+      element: layer,
+      bounds,
+      widthScale: window.innerWidth / bounds.width,
+      heightScale: window.innerHeight / bounds.height
+    };
   }
 
-  copyButton.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(copyButton.dataset.copyEmail);
-      setCopyState('copied');
-    } catch {
-      setCopyState('failed');
+  function animateLayer(layer, from, to, borderRadius, backgroundColor) {
+    const duration = reducedMotion.matches ? 0 : 0.72;
+
+    if (window.gsap && duration > 0) {
+      return new Promise(resolve => {
+        window.gsap.to(layer, {
+          x: to.x,
+          y: to.y,
+          scaleX: to.scaleX,
+          scaleY: to.scaleY,
+          borderRadius,
+          backgroundColor,
+          duration,
+          ease: "power3.inOut",
+          onComplete: resolve
+        });
+      });
+    }
+
+    if (duration === 0) {
+      layer.style.transform =
+        "translate3d(" + to.x + "px, " + to.y + "px, 0) scale(" + to.scaleX + ", " + to.scaleY + ")";
+      layer.style.borderRadius = borderRadius;
+      layer.style.backgroundColor = backgroundColor;
+      return Promise.resolve();
+    }
+
+    const animation = layer.animate(
+      [
+        {
+          transform:
+            "translate3d(" + from.x + "px, " + from.y + "px, 0) scale(" + from.scaleX + ", " + from.scaleY + ")",
+          borderRadius: from.borderRadius,
+          backgroundColor: from.backgroundColor
+        },
+        {
+          transform:
+            "translate3d(" + to.x + "px, " + to.y + "px, 0) scale(" + to.scaleX + ", " + to.scaleY + ")",
+          borderRadius,
+          backgroundColor
+        }
+      ],
+      {
+        duration: 720,
+        easing: "cubic-bezier(0.22, 0.8, 0.18, 1)",
+        fill: "forwards"
+      }
+    );
+
+    return animation.finished.then(() => {
+      layer.style.transform =
+        "translate3d(" + to.x + "px, " + to.y + "px, 0) scale(" + to.scaleX + ", " + to.scaleY + ")";
+      layer.style.borderRadius = borderRadius;
+      layer.style.backgroundColor = backgroundColor;
+    });
+  }
+
+  function lockProjectPage() {
+    previousBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    pageContent.inert = true;
+    pageContent.setAttribute("aria-hidden", "true");
+    siteHeader.classList.add("is-project-open");
+    closeProjectButton.hidden = false;
+    closeProjectButton.disabled = true;
+    projectScreen.hidden = false;
+    projectScreen.setAttribute("aria-hidden", "false");
+  }
+
+  function unlockProjectPage() {
+    document.body.style.overflow = previousBodyOverflow;
+    pageContent.inert = false;
+    pageContent.removeAttribute("aria-hidden");
+    siteHeader.classList.remove("is-project-open");
+    siteHeader.classList.remove("is-menu-open");
+    closeProjectButton.hidden = true;
+    closeProjectButton.disabled = false;
+    projectScreen.classList.remove("is-open");
+    projectScreen.style.backgroundColor = "";
+    projectScreen.hidden = true;
+  }
+
+  async function openProject(card, fromHistory = false) {
+    if (projectIsOpen || transitionInProgress) return;
+
+    transitionInProgress = true;
+    projectIsOpen = true;
+    activeCard = card;
+    setMenuOpen(false);
+    lockProjectPage();
+
+    const projectId = card.dataset.projectTrigger;
+    const fromCard = createTransitionLayer(card);
+    transitionLayer = fromCard.element;
+
+    if (window.gsap && !reducedMotion.matches) {
+      window.gsap.set(transitionLayer, {
+        x: fromCard.bounds.left,
+        y: fromCard.bounds.top,
+        scaleX: 1,
+        scaleY: 1,
+        transformOrigin: "top left"
+      });
+    } else {
+      transitionLayer.style.transform =
+        "translate3d(" + fromCard.bounds.left + "px, " + fromCard.bounds.top + "px, 0) scale(1, 1)";
+    }
+
+    if (!fromHistory) {
+      history.pushState(
+        Object.assign({}, history.state || {}, { projectPage: projectId }),
+        "",
+        "#project-" + projectId
+      );
+    }
+
+    await animateLayer(
+      transitionLayer,
+      {
+        x: fromCard.bounds.left,
+        y: fromCard.bounds.top,
+        scaleX: 1,
+        scaleY: 1,
+        borderRadius: window.getComputedStyle(card).borderRadius,
+        backgroundColor: window.getComputedStyle(card).backgroundColor
+      },
+      { x: 0, y: 0, scaleX: fromCard.widthScale, scaleY: fromCard.heightScale },
+      "0px",
+      window.getComputedStyle(card).backgroundColor
+    );
+
+    if (!projectIsOpen) return;
+
+    transitionLayer.remove();
+    transitionLayer = null;
+    projectScreen.classList.add("is-open");
+    projectScreen.style.backgroundColor = "#fff";
+    closeProjectButton.disabled = false;
+    transitionInProgress = false;
+
+    if (closeAfterOpen) {
+      const nextCard = pendingHistoryCard;
+      closeAfterOpen = false;
+      pendingHistoryCard = null;
+      await closeProject(true);
+      if (nextCard) openProject(nextCard, true);
+      return;
+    }
+
+    closeProjectButton.focus({ preventScroll: true });
+  }
+
+  async function closeProject(fromHistory = false) {
+    if (!projectIsOpen || transitionInProgress) return;
+
+    if (!fromHistory && history.state && history.state.projectPage) {
+      history.back();
+      return;
+    }
+
+    transitionInProgress = true;
+    closeProjectButton.disabled = true;
+
+    if (transitionLayer) transitionLayer.remove();
+    projectScreen.classList.remove("is-open");
+    projectScreen.style.backgroundColor = "transparent";
+
+    const fromCard = createTransitionLayer(activeCard);
+    transitionLayer = fromCard.element;
+    const fullScreenState = {
+      x: 0,
+      y: 0,
+      scaleX: fromCard.widthScale,
+      scaleY: fromCard.heightScale,
+      borderRadius: "0px",
+      backgroundColor: "#fff"
+    };
+    const cardStyle = window.getComputedStyle(activeCard);
+
+    if (window.gsap && !reducedMotion.matches) {
+      window.gsap.set(transitionLayer, {
+        x: 0,
+        y: 0,
+        scaleX: fromCard.widthScale,
+        scaleY: fromCard.heightScale,
+        transformOrigin: "top left",
+        borderRadius: 0,
+        backgroundColor: "#fff"
+      });
+      window.gsap.set(transitionLayer.children, { autoAlpha: 0 });
+      window.gsap.to(transitionLayer.children, { autoAlpha: 1, duration: 0.2, stagger: 0.025, ease: "power1.out" });
+    } else {
+      transitionLayer.style.transform =
+        "translate3d(0, 0, 0) scale(" + fromCard.widthScale + ", " + fromCard.heightScale + ")";
+      transitionLayer.style.borderRadius = "0px";
+      transitionLayer.style.backgroundColor = "#fff";
+    }
+
+    await animateLayer(
+      transitionLayer,
+      fullScreenState,
+      { x: fromCard.bounds.left, y: fromCard.bounds.top, scaleX: 1, scaleY: 1 },
+      cardStyle.borderRadius,
+      cardStyle.backgroundColor
+    );
+
+    transitionLayer.remove();
+    transitionLayer = null;
+    projectIsOpen = false;
+    unlockProjectPage();
+    transitionInProgress = false;
+    activeCard.focus({ preventScroll: true });
+    activeCard = null;
+
+  }
+
+  function initializeCardStack() {
+    if (!window.gsap || !window.ScrollTrigger || reducedMotion.matches) return;
+
+    window.gsap.registerPlugin(window.ScrollTrigger);
+    const cards = window.gsap.utils.toArray(".project-card[data-project-trigger]");
+
+    cards.forEach((card, index) => {
+      window.gsap.fromTo(
+        card,
+        { y: 72, rotationX: 6, scale: 0.95, transformPerspective: 1500, transformOrigin: "center top" },
+        {
+          y: 0,
+          rotationX: 0,
+          scale: 1,
+          ease: "none",
+          scrollTrigger: {
+            trigger: card,
+            start: "top 92%",
+            end: "top 24%",
+            scrub: 0.7,
+            invalidateOnRefresh: true
+          }
+        }
+      );
+
+      if (index < cards.length - 1) {
+        window.gsap.to(card, {
+          y: -14,
+          rotationX: -1.5,
+          scale: 0.97,
+          transformOrigin: "center top",
+          ease: "none",
+          scrollTrigger: {
+            trigger: cards[index + 1],
+            start: "top bottom",
+            end: "top 88px",
+            scrub: true,
+            invalidateOnRefresh: true
+          }
+        });
+      }
+    });
+  }
+
+  menuToggle.addEventListener("click", () => {
+    setMenuOpen(menuToggle.getAttribute("aria-expanded") !== "true");
+  });
+
+  primaryNavigation.querySelectorAll("a[href^='#']").forEach(link => {
+    link.addEventListener("click", () => setMenuOpen(false));
+  });
+
+  projectCards.forEach(card => {
+    card.addEventListener("click", () => openProject(card));
+  });
+
+  closeProjectButton.addEventListener("click", () => closeProject(false));
+
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      if (projectIsOpen) closeProject(false);
+      else if (siteHeader.classList.contains("is-menu-open")) setMenuOpen(false);
     }
   });
 
-  bindVisibleAnchors();
-  restoreSplitAssets();
+  window.addEventListener("popstate", event => {
+    if (event.state && event.state.projectPage) {
+      const card = projectCards.find(item => item.dataset.projectTrigger === event.state.projectPage);
+      if (!card) return;
+      if (transitionInProgress) {
+        closeAfterOpen = true;
+        pendingHistoryCard = card;
+        return;
+      }
+      if (!projectIsOpen) openProject(card, true);
+      else if (activeCard !== card) closeProject(true).then(() => openProject(card, true));
+      return;
+    }
+
+    if (projectIsOpen && transitionInProgress) {
+      closeAfterOpen = true;
+      pendingHistoryCard = null;
+      return;
+    }
+
+    if (projectIsOpen) closeProject(true);
+  });
+
+  if (copyButton) {
+    copyButton.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText("abrykova42@gmail.com");
+        copyStatus.textContent = "Email address copied";
+      } catch {
+        copyStatus.textContent = "Copy is unavailable. Use the email link instead.";
+      }
+    });
+  }
+
+  updateTbilisiTime();
+  window.setInterval(updateTbilisiTime, 60_000);
+  initializeCardStack();
 })();
